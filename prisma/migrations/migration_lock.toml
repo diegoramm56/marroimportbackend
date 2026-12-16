@@ -1,0 +1,3 @@
+# No edites este archivo manualmente.
+# Debe mantenerse versionado junto con las migraciones de Prisma.
+provider = "postgresql"

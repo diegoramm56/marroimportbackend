@@ -1,0 +1,382 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes", "views"]
+  moduleFormat    = "esm"
+  runtime         = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Las restricciones CHECK se conservan en la migración SQL base.
+model detalle_reparacion {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reparacion_id   String       @db.Uuid
+  repuesto_id     String       @db.Uuid
+  cantidad        Int          @default(1)
+  precio_unitario Decimal      @db.Decimal(14, 2)
+  subtotal        Decimal?     @default(dbgenerated("((cantidad)::numeric * precio_unitario)")) @db.Decimal(18, 2)
+  proveedor       String?      @db.VarChar(150)
+  fecha_compra    DateTime     @db.Date
+  observaciones   String?
+  created_at      DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime     @default(now()) @db.Timestamptz(6)
+  reparaciones    reparaciones @relation(fields: [reparacion_id], references: [id], onUpdate: NoAction, map: "fk_detalle_reparacion")
+  repuestos       repuestos    @relation(fields: [repuesto_id], references: [id], onUpdate: NoAction, map: "fk_detalle_repuesto")
+
+  @@index([fecha_compra], map: "idx_detalle_fecha_compra")
+  @@index([reparacion_id], map: "idx_detalle_reparacion")
+  @@index([repuesto_id], map: "idx_detalle_repuesto")
+}
+
+/// Las restricciones CHECK y comentarios se conservan en la migración SQL base.
+model fotografias {
+  id               String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  motocicleta_id   String       @db.Uuid
+  url              String
+  object_key       String       @unique
+  tipo             String       @db.VarChar(30)
+  descripcion      String?
+  es_principal     Boolean      @default(false)
+  visible_catalogo Boolean      @default(false)
+  orden            Int          @default(0)
+  usuario_id       String       @db.Uuid
+  created_at       DateTime     @default(now()) @db.Timestamptz(6)
+  motocicletas     motocicletas @relation(fields: [motocicleta_id], references: [id], onUpdate: NoAction, map: "fk_foto_moto")
+  usuarios         usuarios     @relation(fields: [usuario_id], references: [id], onUpdate: NoAction, map: "fk_foto_usuario")
+
+  @@unique([motocicleta_id], map: "uq_foto_principal_moto", where: raw("(es_principal = true)"))
+  @@index([motocicleta_id], map: "idx_fotos_moto")
+  @@index([usuario_id], map: "idx_fotos_usuario")
+}
+
+/// Las restricciones CHECK se conservan en la migración SQL base.
+model historial_estados_motocicleta {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  motocicleta_id  String       @db.Uuid
+  estado_anterior String?      @db.VarChar(30)
+  estado_nuevo    String       @db.VarChar(30)
+  observaciones   String?
+  usuario_id      String       @db.Uuid
+  created_at      DateTime     @default(now()) @db.Timestamptz(6)
+  motocicletas    motocicletas @relation(fields: [motocicleta_id], references: [id], onUpdate: NoAction, map: "fk_historial_moto")
+  usuarios        usuarios     @relation(fields: [usuario_id], references: [id], onUpdate: NoAction, map: "fk_historial_usuario")
+
+  @@index([motocicleta_id, created_at], map: "idx_historial_moto_fecha")
+  @@index([usuario_id], map: "idx_historial_usuario")
+}
+
+/// Las restricciones CHECK e índices de expresiones se conservan en la migración SQL base.
+model lineas {
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  modelo_id    String         @db.Uuid
+  nombre       String         @db.VarChar(100)
+  cilindrada   Int?
+  activo       Boolean        @default(true)
+  created_at   DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime       @default(now()) @db.Timestamptz(6)
+  modelos      modelos        @relation(fields: [modelo_id], references: [id], onUpdate: NoAction, map: "fk_linea_modelo")
+  motocicletas motocicletas[]
+}
+
+/// El índice único LOWER(nombre) se conserva en la migración SQL base.
+model marcas {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nombre     String    @db.VarChar(100)
+  activo     Boolean   @default(true)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @default(now()) @db.Timestamptz(6)
+  modelos    modelos[]
+}
+
+/// El índice único LOWER(nombre) se conserva en la migración SQL base.
+model modelos {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  marca_id   String   @db.Uuid
+  nombre     String   @db.VarChar(100)
+  activo     Boolean  @default(true)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+  lineas     lineas[]
+  marcas     marcas   @relation(fields: [marca_id], references: [id], onUpdate: NoAction, map: "fk_modelo_marca")
+}
+
+/// Las restricciones CHECK y comentarios se conservan en la migración SQL base.
+model motocicletas {
+  id                            String                          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  vin                           String                          @unique @db.VarChar(17)
+  linea_id                      String                          @db.Uuid
+  anio                          Int?                            @db.SmallInt
+  color                         String?                         @db.VarChar(50)
+  kilometraje                   Int?
+  numero_motor                  String?                         @db.VarChar(100)
+  fecha_compra                  DateTime                        @db.Date
+  fecha_estimada_ingreso        DateTime?                       @db.Date
+  fecha_ingreso_pais            DateTime?                       @db.Date
+  costo_compra                  Decimal                         @db.Decimal(14, 2)
+  precio_publicado              Decimal?                        @db.Decimal(14, 2)
+  estado                        String                          @default("por_ingresar") @db.VarChar(30)
+  descripcion_comercial         String?
+  observaciones                 String?
+  visible_catalogo              Boolean                         @default(false)
+  creado_por                    String                          @db.Uuid
+  created_at                    DateTime                        @default(now()) @db.Timestamptz(6)
+  updated_at                    DateTime                        @default(now()) @db.Timestamptz(6)
+  fotografias                   fotografias[]
+  historial_estados_motocicleta historial_estados_motocicleta[]
+  lineas                        lineas                          @relation(fields: [linea_id], references: [id], onUpdate: NoAction, map: "fk_moto_linea")
+  usuarios                      usuarios                        @relation(fields: [creado_por], references: [id], onUpdate: NoAction, map: "fk_moto_usuario")
+  reparaciones                  reparaciones[]
+  ventas                        ventas[]
+
+  @@index([estado], map: "idx_motos_catalogo", where: raw("(visible_catalogo = true)"))
+  @@index([estado], map: "idx_motos_estado")
+  @@index([fecha_compra], map: "idx_motos_fecha_compra")
+  @@index([fecha_ingreso_pais], map: "idx_motos_fecha_ingreso")
+  @@index([linea_id], map: "idx_motos_linea")
+  @@index([creado_por], map: "idx_motos_usuario")
+}
+
+/// Las restricciones CHECK y comentarios se conservan en la migración SQL base.
+model reparaciones {
+  id                   String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  motocicleta_id       String               @db.Uuid
+  titulo               String               @db.VarChar(150)
+  descripcion          String?
+  fecha_inicio         DateTime             @db.Date
+  fecha_finalizacion   DateTime?            @db.Date
+  fecha_pago_mano_obra DateTime?            @db.Date
+  costo_mano_obra      Decimal              @default(0) @db.Decimal(14, 2)
+  estado               String               @default("pendiente") @db.VarChar(30)
+  taller               String?              @db.VarChar(150)
+  observaciones        String?
+  usuario_id           String               @db.Uuid
+  created_at           DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime             @default(now()) @db.Timestamptz(6)
+  detalle_reparacion   detalle_reparacion[]
+  motocicletas         motocicletas         @relation(fields: [motocicleta_id], references: [id], onUpdate: NoAction, map: "fk_reparacion_moto")
+  usuarios             usuarios             @relation(fields: [usuario_id], references: [id], onUpdate: NoAction, map: "fk_reparacion_usuario")
+
+  @@index([estado], map: "idx_reparaciones_estado")
+  @@index([fecha_inicio], map: "idx_reparaciones_fecha_inicio")
+  @@index([fecha_pago_mano_obra], map: "idx_reparaciones_fecha_pago")
+  @@index([motocicleta_id], map: "idx_reparaciones_moto")
+  @@index([usuario_id], map: "idx_reparaciones_usuario")
+}
+
+/// Las restricciones CHECK e índices de expresiones se conservan en la migración SQL base.
+model repuestos {
+  id                 String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nombre             String               @db.VarChar(150)
+  descripcion        String?
+  tipo               String               @default("repuesto") @db.VarChar(30)
+  activo             Boolean              @default(true)
+  created_at         DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime             @default(now()) @db.Timestamptz(6)
+  detalle_reparacion detalle_reparacion[]
+}
+
+/// Las restricciones CHECK, comentarios e índices de expresiones se conservan en la migración SQL base.
+model usuarios {
+  id                            String                          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nombres                       String                          @db.VarChar(100)
+  apellidos                     String                          @db.VarChar(100)
+  email                         String                          @db.VarChar(150)
+  password_hash                 String
+  rol                           String                          @default("consulta") @db.VarChar(30)
+  activo                        Boolean                         @default(true)
+  ultimo_acceso                 DateTime?                       @db.Timestamptz(6)
+  created_at                    DateTime                        @default(now()) @db.Timestamptz(6)
+  updated_at                    DateTime                        @default(now()) @db.Timestamptz(6)
+  fotografias                   fotografias[]
+  historial_estados_motocicleta historial_estados_motocicleta[]
+  motocicletas                  motocicletas[]
+  reparaciones                  reparaciones[]
+  ventas                        ventas[]
+}
+
+/// Las restricciones CHECK y comentarios se conservan en la migración SQL base.
+model ventas {
+  id                 String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  motocicleta_id     String       @db.Uuid
+  precio_venta       Decimal      @db.Decimal(14, 2)
+  fecha_venta        DateTime     @db.Date
+  costo_compra       Decimal      @db.Decimal(14, 2)
+  costo_reparaciones Decimal      @default(0) @db.Decimal(18, 2)
+  inversion_total    Decimal?     @default(dbgenerated("(costo_compra + costo_reparaciones)")) @db.Decimal(18, 2)
+  ganancia           Decimal?     @default(dbgenerated("((precio_venta - costo_compra) - costo_reparaciones)")) @db.Decimal(18, 2)
+  estado             String       @default("completada") @db.VarChar(30)
+  observaciones      String?
+  usuario_id         String       @db.Uuid
+  created_at         DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime     @default(now()) @db.Timestamptz(6)
+  motocicletas       motocicletas @relation(fields: [motocicleta_id], references: [id], onUpdate: NoAction, map: "fk_venta_moto")
+  usuarios           usuarios     @relation(fields: [usuario_id], references: [id], onUpdate: NoAction, map: "fk_venta_usuario")
+
+  @@unique([motocicleta_id], map: "uq_venta_vigente_moto", where: raw("((estado)::text = 'completada'::text)"))
+  @@index([fecha_venta], map: "idx_ventas_fecha")
+  @@index([motocicleta_id], map: "idx_ventas_moto")
+  @@index([usuario_id], map: "idx_ventas_usuario")
+}
+
+view vw_costos_motocicletas {
+  motocicleta_id     String?  @db.Uuid
+  vin                String?  @db.VarChar(17)
+  estado             String?  @db.VarChar(30)
+  costo_compra       Decimal? @db.Decimal(14, 2)
+  costo_mano_obra    Decimal? @db.Decimal
+  costo_repuestos    Decimal? @db.Decimal
+  costo_accesorios   Decimal? @db.Decimal
+  costo_reparaciones Decimal? @db.Decimal
+  inversion_total    Decimal? @db.Decimal
+}
+
+view vw_inventario_actual {
+  id                     String?   @db.Uuid
+  vin                    String?   @db.VarChar(17)
+  marca                  String?   @db.VarChar(100)
+  modelo                 String?   @db.VarChar(100)
+  linea                  String?   @db.VarChar(100)
+  cilindrada             Int?
+  anio                   Int?      @db.SmallInt
+  color                  String?   @db.VarChar(50)
+  kilometraje            Int?
+  estado                 String?   @db.VarChar(30)
+  fecha_compra           DateTime? @db.Date
+  fecha_estimada_ingreso DateTime? @db.Date
+  fecha_ingreso_pais     DateTime? @db.Date
+  precio_publicado       Decimal?  @db.Decimal(14, 2)
+  costo_compra           Decimal?  @db.Decimal(14, 2)
+  costo_mano_obra        Decimal?  @db.Decimal
+  costo_repuestos        Decimal?  @db.Decimal
+  costo_accesorios       Decimal?  @db.Decimal
+  inversion_total        Decimal?  @db.Decimal
+  fotografia_principal   String?
+}
+
+view vw_catalogo_motocicletas {
+  id                     String?   @db.Uuid
+  marca                  String?   @db.VarChar(100)
+  modelo                 String?   @db.VarChar(100)
+  linea                  String?   @db.VarChar(100)
+  cilindrada             Int?
+  anio                   Int?      @db.SmallInt
+  color                  String?   @db.VarChar(50)
+  kilometraje            Int?
+  estado                 String?   @db.VarChar(30)
+  precio_publicado       Decimal?  @db.Decimal(14, 2)
+  descripcion_comercial  String?
+  fecha_estimada_ingreso DateTime? @db.Date
+  fotografia_principal   String?
+}
+
+view vw_catalogo_disponibles {
+  id                     String?   @db.Uuid
+  marca                  String?   @db.VarChar(100)
+  modelo                 String?   @db.VarChar(100)
+  linea                  String?   @db.VarChar(100)
+  cilindrada             Int?
+  anio                   Int?      @db.SmallInt
+  color                  String?   @db.VarChar(50)
+  kilometraje            Int?
+  estado                 String?   @db.VarChar(30)
+  precio_publicado       Decimal?  @db.Decimal(14, 2)
+  descripcion_comercial  String?
+  fecha_estimada_ingreso DateTime? @db.Date
+  fotografia_principal   String?
+}
+
+view vw_catalogo_en_reparacion {
+  id                     String?   @db.Uuid
+  marca                  String?   @db.VarChar(100)
+  modelo                 String?   @db.VarChar(100)
+  linea                  String?   @db.VarChar(100)
+  cilindrada             Int?
+  anio                   Int?      @db.SmallInt
+  color                  String?   @db.VarChar(50)
+  kilometraje            Int?
+  estado                 String?   @db.VarChar(30)
+  precio_publicado       Decimal?  @db.Decimal(14, 2)
+  descripcion_comercial  String?
+  fecha_estimada_ingreso DateTime? @db.Date
+  fotografia_principal   String?
+}
+
+view vw_catalogo_por_ingresar {
+  id                     String?   @db.Uuid
+  marca                  String?   @db.VarChar(100)
+  modelo                 String?   @db.VarChar(100)
+  linea                  String?   @db.VarChar(100)
+  cilindrada             Int?
+  anio                   Int?      @db.SmallInt
+  color                  String?   @db.VarChar(50)
+  kilometraje            Int?
+  estado                 String?   @db.VarChar(30)
+  precio_publicado       Decimal?  @db.Decimal(14, 2)
+  descripcion_comercial  String?
+  fecha_estimada_ingreso DateTime? @db.Date
+  fotografia_principal   String?
+}
+
+view vw_rentabilidad_motocicletas {
+  venta_id           String?   @db.Uuid
+  motocicleta_id     String?   @db.Uuid
+  vin                String?   @db.VarChar(17)
+  marca              String?   @db.VarChar(100)
+  modelo             String?   @db.VarChar(100)
+  linea              String?   @db.VarChar(100)
+  anio               Int?      @db.SmallInt
+  fecha_venta        DateTime? @db.Date
+  costo_compra       Decimal?  @db.Decimal(14, 2)
+  costo_reparaciones Decimal?  @db.Decimal(18, 2)
+  inversion_total    Decimal?  @db.Decimal(18, 2)
+  precio_venta       Decimal?  @db.Decimal(14, 2)
+  ganancia           Decimal?  @db.Decimal(18, 2)
+  roi_porcentaje     Decimal?  @db.Decimal
+  margen_porcentaje  Decimal?  @db.Decimal
+}
+
+view vw_movimientos_financieros {
+  motocicleta_id String?   @db.Uuid
+  fecha          DateTime? @db.Date
+  concepto       String?
+  tipo           String?
+  monto          Decimal?  @db.Decimal
+}
+
+view vw_resumen_mensual {
+  periodo              DateTime? @db.Date
+  anio                 Int?
+  mes                  Int?
+  inversion            Decimal?  @db.Decimal
+  ingresos             Decimal?  @db.Decimal
+  flujo_estimado       Decimal?  @db.Decimal
+  motos_vendidas       BigInt?
+  costo_motos_vendidas Decimal?  @db.Decimal
+  ganancia_realizada   Decimal?  @db.Decimal
+}
+
+view vw_resumen_anual {
+  anio                 Int?
+  inversion            Decimal? @db.Decimal
+  ingresos             Decimal? @db.Decimal
+  flujo_estimado       Decimal? @db.Decimal
+  motos_vendidas       Decimal? @db.Decimal
+  costo_motos_vendidas Decimal? @db.Decimal
+  ganancia_realizada   Decimal? @db.Decimal
+}
+
+view vw_dashboard_general {
+  total_motocicletas   BigInt?
+  por_ingresar         BigInt?
+  ingresadas           BigInt?
+  en_reparacion        BigInt?
+  disponibles          BigInt?
+  reservadas           BigInt?
+  vendidas             BigInt?
+  inversion_inventario Decimal? @db.Decimal
+  total_ventas         Decimal? @db.Decimal
+  ganancia_acumulada   Decimal? @db.Decimal
+}
