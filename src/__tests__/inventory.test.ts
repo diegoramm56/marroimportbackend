@@ -2,20 +2,73 @@ import request from 'supertest'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSessionToken } from '../auth/session-token.js'
 
-const { findManyMock } = vi.hoisted(() => ({
-  findManyMock: vi.fn(),
-}))
+const {
+  findManyMock,
+  transactionMock,
+  transactionClient,
+  brandFindMock,
+  brandCreateMock,
+  modelFindMock,
+  modelCreateMock,
+  lineFindMock,
+  lineCreateMock,
+  motorcycleCreateMock,
+} = vi.hoisted(() => {
+  const brandFind = vi.fn()
+  const brandCreate = vi.fn()
+  const modelFind = vi.fn()
+  const modelCreate = vi.fn()
+  const lineFind = vi.fn()
+  const lineCreate = vi.fn()
+  const motorcycleCreate = vi.fn()
+
+  return {
+    findManyMock: vi.fn(),
+    transactionMock: vi.fn(),
+    brandFindMock: brandFind,
+    brandCreateMock: brandCreate,
+    modelFindMock: modelFind,
+    modelCreateMock: modelCreate,
+    lineFindMock: lineFind,
+    lineCreateMock: lineCreate,
+    motorcycleCreateMock: motorcycleCreate,
+    transactionClient: {
+      marcas: { findFirst: brandFind, create: brandCreate },
+      modelos: { findFirst: modelFind, create: modelCreate },
+      lineas: { findFirst: lineFind, create: lineCreate },
+      motocicletas: { create: motorcycleCreate },
+    },
+  }
+})
 
 vi.mock('../database/prisma.js', () => ({
   prisma: {
     motocicletas: { findMany: findManyMock },
+    $transaction: transactionMock,
   },
 }))
 
 import { app } from '../app.js'
 
+beforeEach(() => {
+  transactionMock.mockReset()
+  brandFindMock.mockReset()
+  brandCreateMock.mockReset()
+  modelFindMock.mockReset()
+  modelCreateMock.mockReset()
+  lineFindMock.mockReset()
+  lineCreateMock.mockReset()
+  motorcycleCreateMock.mockReset()
+  transactionMock.mockImplementation(
+    (callback: (transaction: typeof transactionClient) => unknown) =>
+      callback(transactionClient),
+  )
+})
+
 describe('GET /api/inventario/motocicletas', () => {
-  beforeEach(() => findManyMock.mockReset())
+  beforeEach(() => {
+    findManyMock.mockReset()
+  })
 
   it('requiere una sesión válida', async () => {
     const response = await request(app).get('/api/inventario/motocicletas')
@@ -79,5 +132,160 @@ describe('GET /api/inventario/motocicletas', () => {
       costoCompra: '8500.00',
     })
     expect(response.body.items[0].fotografias).toHaveLength(1)
+    expect(findManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { necesita_reparacion: false } }),
+    )
+  })
+})
+
+describe('GET /api/inventario/motocicletas/en-reparacion', () => {
+  beforeEach(() => {
+    findManyMock.mockReset()
+  })
+
+  it('requiere una sesión válida', async () => {
+    const response = await request(app).get(
+      '/api/inventario/motocicletas/en-reparacion',
+    )
+
+    expect(response.status).toBe(401)
+    expect(findManyMock).not.toHaveBeenCalled()
+  })
+
+  it('consulta las motocicletas marcadas para reparación', async () => {
+    findManyMock.mockResolvedValue([
+      {
+        id: '5033cb79-61da-4204-9625-ca251cdac1bf',
+        anio: 2024,
+        color: 'Negro',
+        kilometraje: 1200,
+        estado: 'por_ingresar',
+        precio_publicado: { toString: () => '10500.00' },
+        descripcion_comercial: 'Motocicleta en proceso de reparación',
+        fecha_estimada_ingreso: new Date('2026-12-20T00:00:00.000Z'),
+        lineas: {
+          nombre: 'Street 750',
+          cilindrada: 750,
+          modelos: {
+            nombre: 'Sin modelo especificado',
+            marcas: { nombre: 'Harley-Davidson' },
+          },
+        },
+        fotografias: [{ url: 'https://imagenes.example/moto.jpg' }],
+      },
+    ])
+
+    const token = createSessionToken(
+      '3b9930a8-31fa-4813-9845-2db6044719ea',
+      'administrador',
+    ).token
+    const response = await request(app)
+      .get('/api/inventario/motocicletas/en-reparacion')
+      .set('Authorization', `Bearer ${token}`)
+
+    expect(response.status).toBe(200)
+    expect(response.body.items[0]).toMatchObject({
+      marca: 'Harley-Davidson',
+      linea: 'Street 750',
+      estado: 'por_ingresar',
+      precioPublicado: '10500.00',
+      fotografiaPrincipal: 'https://imagenes.example/moto.jpg',
+    })
+    expect(findManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { necesita_reparacion: true } }),
+    )
+  })
+})
+
+describe('POST /api/inventario/motocicletas', () => {
+  const validMotorcycle = {
+    vin: '1HD1AAAA1AB123456',
+    marca: 'Harley-Davidson',
+    linea: 'Heritage Classic',
+    anio: 2024,
+    precioCompra: '85000.50',
+    fechaCompra: '2026-12-17',
+    necesitaReparacion: true,
+  }
+
+  it('requiere una sesión válida', async () => {
+    const response = await request(app)
+      .post('/api/inventario/motocicletas')
+      .send(validMotorcycle)
+
+    expect(response.status).toBe(401)
+    expect(transactionMock).not.toHaveBeenCalled()
+  })
+
+  it('valida todos los campos obligatorios', async () => {
+    const token = createSessionToken(
+      '3b9930a8-31fa-4813-9845-2db6044719ea',
+      'administrador',
+    ).token
+    const response = await request(app)
+      .post('/api/inventario/motocicletas')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ marca: 'Honda' })
+
+    expect(response.status).toBe(400)
+    expect(transactionMock).not.toHaveBeenCalled()
+  })
+
+  it('crea el catálogo necesario y guarda la motocicleta', async () => {
+    brandFindMock.mockResolvedValue(null)
+    brandCreateMock.mockResolvedValue({
+      id: 'f1a34d68-04cd-47b9-889a-802834dfe08f',
+      nombre: 'Harley-Davidson',
+    })
+    modelFindMock.mockResolvedValue(null)
+    modelCreateMock.mockResolvedValue({
+      id: '32af1351-37b6-4c93-bd22-c7c251df472a',
+      nombre: 'Sin modelo especificado',
+    })
+    lineFindMock.mockResolvedValue(null)
+    lineCreateMock.mockResolvedValue({
+      id: '5a1ca9ec-018c-427f-97b9-2f9c94d1eb15',
+      nombre: 'Heritage Classic',
+    })
+    motorcycleCreateMock.mockResolvedValue({
+      id: '5033cb79-61da-4204-9625-ca251cdac1bf',
+      vin: validMotorcycle.vin,
+      anio: validMotorcycle.anio,
+      fecha_compra: new Date('2026-12-17T00:00:00.000Z'),
+      costo_compra: { toString: () => '85000.50' },
+      necesita_reparacion: true,
+      created_at: new Date('2026-12-17T18:30:00.000Z'),
+    })
+
+    const userId = '3b9930a8-31fa-4813-9845-2db6044719ea'
+    const token = createSessionToken(userId, 'administrador').token
+    const response = await request(app)
+      .post('/api/inventario/motocicletas')
+      .set('Authorization', `Bearer ${token}`)
+      .send(validMotorcycle)
+
+    expect(response.status).toBe(201)
+    expect(response.body.item).toMatchObject({
+      vin: validMotorcycle.vin,
+      marca: 'Harley-Davidson',
+      linea: 'Heritage Classic',
+      anio: 2024,
+      precioCompra: '85000.50',
+      necesitaReparacion: true,
+    })
+    expect(motorcycleCreateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          vin: validMotorcycle.vin,
+          creado_por: userId,
+          necesita_reparacion: true,
+        }),
+      }),
+    )
+    expect(modelCreateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ nombre: 'Sin modelo especificado' }),
+      }),
+    )
   })
 })

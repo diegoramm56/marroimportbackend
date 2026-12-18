@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { env } from '../config/env.js'
 
-type SessionPayload = {
+export type SessionPayload = {
   sub: string
   rol: string
   iat: number

@@ -9,7 +9,9 @@ export function requireSession(
   const authorization = request.get('Authorization')
   const [scheme, token] = authorization?.split(' ') ?? []
 
-  if (scheme !== 'Bearer' || !token || !verifySessionToken(token)) {
+  const session = token ? verifySessionToken(token) : null
+
+  if (scheme !== 'Bearer' || !session) {
     response.status(401).json({
       error: 'unauthorized',
       message: 'La sesión no es válida o ya venció',
@@ -17,5 +19,6 @@ export function requireSession(
     return
   }
 
+  response.locals.session = session
   next()
 }
