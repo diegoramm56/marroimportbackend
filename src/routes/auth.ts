@@ -1,6 +1,5 @@
 import bcrypt from 'bcryptjs'
 import { Router } from 'express'
-import { rateLimit } from 'express-rate-limit'
 import { z } from 'zod'
 import { createSessionToken } from '../auth/session-token.js'
 import { prisma } from '../database/prisma.js'
@@ -13,23 +12,9 @@ const loginSchema = z.object({
 const dummyPasswordHash =
   '$2b$12$aaAkFlrs7ZejT6pFtX25I.5F/FkGcFmmiAODNKXOMiOsqfDWEBcSi'
 
-const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 5,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  skipSuccessfulRequests: true,
-  handler: (_request, response) => {
-    response.status(429).json({
-      error: 'too_many_attempts',
-      message: 'Demasiados intentos. Espera unos minutos e intenta nuevamente',
-    })
-  },
-})
-
 export const authRouter = Router()
 
-authRouter.post('/login', loginLimiter, async (request, response, next) => {
+authRouter.post('/login', async (request, response, next) => {
   const credentials = loginSchema.safeParse(request.body)
 
   if (!credentials.success) {

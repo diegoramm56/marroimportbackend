@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { photoUrl, photosRouter } from './photos.js'
 import { z } from 'zod'
 import type { SessionPayload } from '../auth/session-token.js'
 import { prisma } from '../database/prisma.js'
@@ -21,6 +22,7 @@ function isValidDate(value: string): boolean {
 }
 
 const createMotorcycleSchema = z.object({
+  id: z.string().uuid().optional(),
   vin: z
     .string()
     .trim()
@@ -43,6 +45,7 @@ const createMotorcycleSchema = z.object({
 const motorcycleIdSchema = z.string().uuid()
 
 const createRepairSchema = z.object({
+  id: z.string().uuid().optional(),
   tipo: z
     .string()
     .trim()
@@ -56,6 +59,11 @@ const createRepairSchema = z.object({
 })
 
 inventoryRouter.use(requireSession)
+inventoryRouter.use(photosRouter)
+
+inventoryRouter.get('/sincronizacion', (_request, response) => {
+  response.json({ version: 1 })
+})
 
 inventoryRouter.post('/motocicletas', async (request, response, next) => {
   const input = createMotorcycleSchema.safeParse(request.body)
@@ -119,6 +127,7 @@ inventoryRouter.post('/motocicletas', async (request, response, next) => {
 
       const motorcycle = await transaction.motocicletas.create({
         data: {
+          ...(input.data.id ? { id: input.data.id } : {}),
           vin,
           linea_id: motorcycleLine.id,
           anio,
@@ -210,6 +219,7 @@ inventoryRouter.get('/motocicletas/en-reparacion', async (_request, response, ne
       },
     })
 
+    await Promise.all(motorcycles.flatMap(m => m.fotografias.map(async p => { p.url = await photoUrl(p.url) })))
     response.json({
       items: motorcycles.map((motorcycle) => ({
         id: motorcycle.id,
@@ -269,6 +279,7 @@ inventoryRouter.get(
           select: {
             id: true,
             titulo: true,
+            fotos: { select: { id:true, object_key:true } },
             costo_mano_obra: true,
             created_at: true,
           },
@@ -280,12 +291,13 @@ inventoryRouter.get(
       ])
 
       response.json({
-        items: repairs.map((repair) => ({
+        items: await Promise.all(repairs.map(async (repair) => ({
+          ...(repair.fotos?.length ? { fotos: await Promise.all(repair.fotos.map(async f => ({id:f.id,url:await photoUrl("r2:"+f.object_key)}))) } : {}),
           id: repair.id,
           tipo: repair.titulo,
           costo: repair.costo_mano_obra.toString(),
           fecha: repair.created_at.toISOString(),
-        })),
+        }))),
         costoTotal: total._sum.costo_mano_obra?.toString() ?? '0.00',
       })
     } catch (error) {
@@ -328,6 +340,7 @@ inventoryRouter.post(
       const today = new Date()
       const repair = await prisma.reparaciones.create({
         data: {
+          ...(input.data.id ? { id: input.data.id } : {}),
           motocicleta_id: motorcycle.id,
           titulo: input.data.tipo,
           fecha_inicio: today,
@@ -362,26 +375,7 @@ inventoryRouter.post(
 )
 
 const repairRoute = '/motocicletas/:motorcycleId/reparaciones/:repairId'
-inventoryRouter.post(`${repairRoute}/fotos`, async (request, response, next) => {
-  const { motorcycleId, repairId } = request.params
-  if (![motorcycleId, repairId].every(id => motorcycleIdSchema.safeParse(id).success)) {
-    response.status(400).json({ message: 'Identificador de reparación inválido' })
-    return
-  }
-  try {
-    const repair = await prisma.reparaciones.findFirst({
-      where: { id: repairId, motocicleta_id: motorcycleId, motocicletas: { necesita_reparacion: true } },
-      select: { id: true },
-    })
-    if (!repair) {
-      response.status(404).json({ message: 'Reparación no encontrada' })
-      return
-    }
-    response.status(503).json({ error: 'storage_unavailable', message: 'Carga de fotografías pendiente de configurar' })
-  } catch (error) {
-    next(error)
-  }
-})
+
 
 for (const method of ['put', 'delete'] as const) {
   inventoryRouter[method](repairRoute, async (request, response, next) => {
@@ -478,6 +472,7 @@ inventoryRouter.get('/motocicletas', async (_request, response, next) => {
       },
     })
 
+    await Promise.all(motorcycles.flatMap(m => m.fotografias.map(async p => { p.url = await photoUrl(p.url) })))
     response.json({
       items: motorcycles.map((motorcycle) => ({
         id: motorcycle.id,
