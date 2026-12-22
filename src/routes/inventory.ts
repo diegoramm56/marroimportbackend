@@ -40,6 +40,21 @@ const createMotorcycleSchema = z.object({
   necesitaReparacion: z.boolean(),
 })
 
+const motorcycleIdSchema = z.string().uuid()
+
+const createRepairSchema = z.object({
+  tipo: z
+    .string()
+    .trim()
+    .min(1)
+    .max(150)
+    .transform((value) => value.toUpperCase()),
+  costo: z
+    .string()
+    .trim()
+    .regex(/^\d{1,12}(?:\.\d{1,2})?$/),
+})
+
 inventoryRouter.use(requireSession)
 
 inventoryRouter.post('/motocicletas', async (request, response, next) => {
@@ -217,6 +232,203 @@ inventoryRouter.get('/motocicletas/en-reparacion', async (_request, response, ne
     next(error)
   }
 })
+
+inventoryRouter.get(
+  '/motocicletas/:motorcycleId/reparaciones',
+  async (request, response, next) => {
+    const motorcycleId = motorcycleIdSchema.safeParse(
+      request.params.motorcycleId,
+    )
+
+    if (!motorcycleId.success) {
+      response.status(400).json({
+        error: 'invalid_request',
+        message: 'La motocicleta indicada no es válida',
+      })
+      return
+    }
+
+    try {
+      const motorcycle = await prisma.motocicletas.findFirst({
+        where: { id: motorcycleId.data, necesita_reparacion: true },
+        select: { id: true },
+      })
+
+      if (!motorcycle) {
+        response.status(404).json({
+          error: 'motorcycle_not_found',
+          message: 'La motocicleta no está disponible en el módulo de reparación',
+        })
+        return
+      }
+
+      const [repairs, total] = await Promise.all([
+        prisma.reparaciones.findMany({
+          where: { motocicleta_id: motorcycle.id },
+          orderBy: [{ created_at: 'desc' }],
+          select: {
+            id: true,
+            titulo: true,
+            costo_mano_obra: true,
+            created_at: true,
+          },
+        }),
+        prisma.reparaciones.aggregate({
+          where: { motocicleta_id: motorcycle.id },
+          _sum: { costo_mano_obra: true },
+        }),
+      ])
+
+      response.json({
+        items: repairs.map((repair) => ({
+          id: repair.id,
+          tipo: repair.titulo,
+          costo: repair.costo_mano_obra.toString(),
+          fecha: repair.created_at.toISOString(),
+        })),
+        costoTotal: total._sum.costo_mano_obra?.toString() ?? '0.00',
+      })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+inventoryRouter.post(
+  '/motocicletas/:motorcycleId/reparaciones',
+  async (request, response, next) => {
+    const motorcycleId = motorcycleIdSchema.safeParse(
+      request.params.motorcycleId,
+    )
+    const input = createRepairSchema.safeParse(request.body)
+
+    if (!motorcycleId.success || !input.success) {
+      response.status(400).json({
+        error: 'invalid_request',
+        message: 'Completa correctamente el tipo y el costo de la reparación',
+      })
+      return
+    }
+
+    try {
+      const motorcycle = await prisma.motocicletas.findFirst({
+        where: { id: motorcycleId.data, necesita_reparacion: true },
+        select: { id: true },
+      })
+
+      if (!motorcycle) {
+        response.status(404).json({
+          error: 'motorcycle_not_found',
+          message: 'La motocicleta no está disponible en el módulo de reparación',
+        })
+        return
+      }
+
+      const session = response.locals.session as SessionPayload
+      const today = new Date()
+      const repair = await prisma.reparaciones.create({
+        data: {
+          motocicleta_id: motorcycle.id,
+          titulo: input.data.tipo,
+          fecha_inicio: today,
+          costo_mano_obra: input.data.costo,
+          usuario_id: session.sub,
+        },
+        select: {
+          id: true,
+          titulo: true,
+          costo_mano_obra: true,
+          created_at: true,
+        },
+      })
+      const total = await prisma.reparaciones.aggregate({
+        where: { motocicleta_id: motorcycle.id },
+        _sum: { costo_mano_obra: true },
+      })
+
+      response.status(201).json({
+        item: {
+          id: repair.id,
+          tipo: repair.titulo,
+          costo: repair.costo_mano_obra.toString(),
+          fecha: repair.created_at.toISOString(),
+        },
+        costoTotal: total._sum.costo_mano_obra?.toString() ?? '0.00',
+      })
+    } catch (error) {
+      next(error)
+    }
+  },
+)
+
+const repairRoute = '/motocicletas/:motorcycleId/reparaciones/:repairId'
+inventoryRouter.post(`${repairRoute}/fotos`, async (request, response, next) => {
+  const { motorcycleId, repairId } = request.params
+  if (![motorcycleId, repairId].every(id => motorcycleIdSchema.safeParse(id).success)) {
+    response.status(400).json({ message: 'Identificador de reparación inválido' })
+    return
+  }
+  try {
+    const repair = await prisma.reparaciones.findFirst({
+      where: { id: repairId, motocicleta_id: motorcycleId, motocicletas: { necesita_reparacion: true } },
+      select: { id: true },
+    })
+    if (!repair) {
+      response.status(404).json({ message: 'Reparación no encontrada' })
+      return
+    }
+    response.status(503).json({ error: 'storage_unavailable', message: 'Carga de fotografías pendiente de configurar' })
+  } catch (error) {
+    next(error)
+  }
+})
+
+for (const method of ['put', 'delete'] as const) {
+  inventoryRouter[method](repairRoute, async (request, response, next) => {
+    const { motorcycleId, repairId } = request.params
+    const input = createRepairSchema.safeParse(request.body)
+    if (!motorcycleIdSchema.safeParse(motorcycleId).success ||
+        !motorcycleIdSchema.safeParse(repairId).success ||
+        (method === 'put' && !input.success)) {
+      response.status(400).json({ message: 'Datos de reparación inválidos' })
+      return
+    }
+    try {
+      const result = await prisma.$transaction(async (tx) => {
+        const where = {
+          id: repairId, motocicleta_id: motorcycleId,
+          motocicletas: { necesita_reparacion: true },
+        }
+        const repair = method === 'put' && input.success
+          ? await tx.reparaciones.update({ where, data: {
+              titulo: input.data.tipo, costo_mano_obra: input.data.costo,
+            } })
+          : await tx.reparaciones.delete({ where })
+        const sum = await tx.reparaciones.aggregate({
+          where: { motocicleta_id: motorcycleId }, _sum: { costo_mano_obra: true },
+        })
+        return {
+          item: { id: repair.id, tipo: repair.titulo, costo: repair.costo_mano_obra.toFixed(2),
+            fecha: repair.created_at.toISOString() },
+          costoTotal: sum._sum.costo_mano_obra?.toFixed(2) ?? '0.00',
+        }
+      })
+      response.json(result)
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error) {
+        if (error.code === 'P2025') {
+          response.status(404).json({ message: 'Reparación no encontrada en esta moto' })
+          return
+        }
+        if (error.code === 'P2003') {
+          response.status(409).json({ message: 'La reparación tiene detalles asociados' })
+          return
+        }
+      }
+      next(error)
+    }
+  })
+}
 
 inventoryRouter.get('/motocicletas', async (_request, response, next) => {
   try {

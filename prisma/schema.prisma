@@ -141,7 +141,18 @@ model motocicletas {
 }
 
 /// Las restricciones CHECK y comentarios se conservan en la migración SQL base.
+model reparacion_fotos {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reparacion_id String       @db.Uuid
+  object_key    String       @unique
+  creada_en     DateTime     @default(now()) @db.Timestamptz(6)
+  reparacion    reparaciones @relation(fields: [reparacion_id], references: [id], onDelete: Cascade)
+
+  @@index([reparacion_id])
+}
+
 model reparaciones {
+  fotos                reparacion_fotos[]
   id                   String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   motocicleta_id       String               @db.Uuid
   titulo               String               @db.VarChar(150)

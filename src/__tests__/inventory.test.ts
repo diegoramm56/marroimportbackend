@@ -13,6 +13,10 @@ const {
   lineFindMock,
   lineCreateMock,
   motorcycleCreateMock,
+  motorcycleFindFirstMock,
+  repairFindManyMock,
+  repairCreateMock,
+  repairAggregateMock,
 } = vi.hoisted(() => {
   const brandFind = vi.fn()
   const brandCreate = vi.fn()
@@ -32,6 +36,10 @@ const {
     lineFindMock: lineFind,
     lineCreateMock: lineCreate,
     motorcycleCreateMock: motorcycleCreate,
+    motorcycleFindFirstMock: vi.fn(),
+    repairFindManyMock: vi.fn(),
+    repairCreateMock: vi.fn(),
+    repairAggregateMock: vi.fn(),
     transactionClient: {
       marcas: { findFirst: brandFind, create: brandCreate },
       modelos: { findFirst: modelFind, create: modelCreate },
@@ -43,7 +51,15 @@ const {
 
 vi.mock('../database/prisma.js', () => ({
   prisma: {
-    motocicletas: { findMany: findManyMock },
+    motocicletas: {
+      findMany: findManyMock,
+      findFirst: motorcycleFindFirstMock,
+    },
+    reparaciones: {
+      findMany: repairFindManyMock,
+      create: repairCreateMock,
+      aggregate: repairAggregateMock,
+    },
     $transaction: transactionMock,
   },
 }))
@@ -59,6 +75,10 @@ beforeEach(() => {
   lineFindMock.mockReset()
   lineCreateMock.mockReset()
   motorcycleCreateMock.mockReset()
+  motorcycleFindFirstMock.mockReset()
+  repairFindManyMock.mockReset()
+  repairCreateMock.mockReset()
+  repairAggregateMock.mockReset()
   transactionMock.mockImplementation(
     (callback: (transaction: typeof transactionClient) => unknown) =>
       callback(transactionClient),
@@ -287,5 +307,114 @@ describe('POST /api/inventario/motocicletas', () => {
         data: expect.objectContaining({ nombre: 'Sin modelo especificado' }),
       }),
     )
+  })
+})
+
+describe('reparaciones de una motocicleta', () => {
+  const motorcycleId = '5033cb79-61da-4204-9625-ca251cdac1bf'
+  const userId = '3b9930a8-31fa-4813-9845-2db6044719ea'
+
+  it('requiere una sesión válida para consultar el historial', async () => {
+    const response = await request(app).get(
+      `/api/inventario/motocicletas/${motorcycleId}/reparaciones`,
+    )
+
+    expect(response.status).toBe(401)
+    expect(motorcycleFindFirstMock).not.toHaveBeenCalled()
+  })
+
+  it('requiere el tipo y un costo válido en quetzales', async () => {
+    const token = createSessionToken(userId, 'administrador').token
+    const response = await request(app)
+      .post(`/api/inventario/motocicletas/${motorcycleId}/reparaciones`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ tipo: '   ', costo: '10.999' })
+
+    expect(response.status).toBe(400)
+    expect(repairCreateMock).not.toHaveBeenCalled()
+  })
+
+  it('devuelve el historial y el costo acumulado por separado', async () => {
+    motorcycleFindFirstMock.mockResolvedValue({ id: motorcycleId })
+    repairFindManyMock.mockResolvedValue([
+      {
+        id: 'bbfbc63f-4c69-49a5-aacb-d6f95935aad4',
+        titulo: 'CAMBIO DE ACEITE',
+        costo_mano_obra: { toString: () => '350.00' },
+        created_at: new Date('2026-12-18T15:30:00.000Z'),
+      },
+    ])
+    repairAggregateMock.mockResolvedValue({
+      _sum: { costo_mano_obra: { toString: () => '350.00' } },
+    })
+
+    const token = createSessionToken(userId, 'administrador').token
+    const response = await request(app)
+      .get(`/api/inventario/motocicletas/${motorcycleId}/reparaciones`)
+      .set('Authorization', `Bearer ${token}`)
+
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual({
+      items: [
+        {
+          id: 'bbfbc63f-4c69-49a5-aacb-d6f95935aad4',
+          tipo: 'CAMBIO DE ACEITE',
+          costo: '350.00',
+          fecha: '2026-12-18T15:30:00.000Z',
+        },
+      ],
+      costoTotal: '350.00',
+    })
+    expect(repairFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { motocicleta_id: motorcycleId } }),
+    )
+  })
+
+  it('guarda cada reparación en mayúsculas y actualiza el total', async () => {
+    motorcycleFindFirstMock.mockResolvedValue({ id: motorcycleId })
+    repairCreateMock.mockResolvedValue({
+      id: 'bbfbc63f-4c69-49a5-aacb-d6f95935aad4',
+      titulo: 'CAMBIO DE ACEITE',
+      costo_mano_obra: { toString: () => '350.00' },
+      created_at: new Date('2026-12-18T15:30:00.000Z'),
+    })
+    repairAggregateMock.mockResolvedValue({
+      _sum: { costo_mano_obra: { toString: () => '875.50' } },
+    })
+
+    const token = createSessionToken(userId, 'administrador').token
+    const response = await request(app)
+      .post(`/api/inventario/motocicletas/${motorcycleId}/reparaciones`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ tipo: 'cambio de aceite', costo: '350.00' })
+
+    expect(response.status).toBe(201)
+    expect(response.body).toMatchObject({
+      item: { tipo: 'CAMBIO DE ACEITE', costo: '350.00' },
+      costoTotal: '875.50',
+    })
+    expect(repairCreateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          motocicleta_id: motorcycleId,
+          titulo: 'CAMBIO DE ACEITE',
+          costo_mano_obra: '350.00',
+          usuario_id: userId,
+        }),
+      }),
+    )
+  })
+
+  it('no permite agregar reparaciones a una moto fuera del módulo', async () => {
+    motorcycleFindFirstMock.mockResolvedValue(null)
+
+    const token = createSessionToken(userId, 'administrador').token
+    const response = await request(app)
+      .post(`/api/inventario/motocicletas/${motorcycleId}/reparaciones`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ tipo: 'CAMBIO DE ACEITE', costo: '350.00' })
+
+    expect(response.status).toBe(404)
+    expect(repairCreateMock).not.toHaveBeenCalled()
   })
 })
