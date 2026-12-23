@@ -24,13 +24,15 @@ FROM
       )
       JOIN marcas ma ON ((ma.id = mo.marca_id))
     )
-    LEFT JOIN fotografias f ON (
-      (
-        (f.motocicleta_id = m.id)
-        AND (f.es_principal = TRUE)
-        AND (f.visible_catalogo = TRUE)
-      )
-    )
+    LEFT JOIN LATERAL (
+      SELECT foto.url
+      FROM fotografias foto
+      WHERE foto.motocicleta_id = m.id
+        AND foto.tipo = 'venta'
+        AND foto.visible_catalogo = TRUE
+      ORDER BY foto.orden, foto.created_at, foto.id
+      LIMIT 1
+    ) f ON TRUE
   )
 WHERE
   (
@@ -38,7 +40,7 @@ WHERE
     AND (
       (m.estado) :: text = ANY (
         (
-          ARRAY ['disponible'::character varying, 'en_reparacion'::character varying, 'por_ingresar'::character varying]
+          ARRAY ['disponible'::character varying, 'en_reparacion'::character varying, 'ingresada'::character varying]
         ) :: text []
       )
     )

@@ -117,7 +117,7 @@ model motocicletas {
   fecha_ingreso_pais            DateTime?                       @db.Date
   costo_compra                  Decimal                         @db.Decimal(14, 2)
   precio_publicado              Decimal?                        @db.Decimal(14, 2)
-  estado                        String                          @default("por_ingresar") @db.VarChar(30)
+  estado                        String                          @default("disponible") @db.VarChar(30)
   descripcion_comercial         String?
   observaciones                 String?
   visible_catalogo              Boolean                         @default(false)
@@ -316,22 +316,6 @@ view vw_catalogo_en_reparacion {
   fotografia_principal   String?
 }
 
-view vw_catalogo_por_ingresar {
-  id                     String?   @db.Uuid
-  marca                  String?   @db.VarChar(100)
-  modelo                 String?   @db.VarChar(100)
-  linea                  String?   @db.VarChar(100)
-  cilindrada             Int?
-  anio                   Int?      @db.SmallInt
-  color                  String?   @db.VarChar(50)
-  kilometraje            Int?
-  estado                 String?   @db.VarChar(30)
-  precio_publicado       Decimal?  @db.Decimal(14, 2)
-  descripcion_comercial  String?
-  fecha_estimada_ingreso DateTime? @db.Date
-  fotografia_principal   String?
-}
-
 view vw_rentabilidad_motocicletas {
   venta_id           String?   @db.Uuid
   motocicleta_id     String?   @db.Uuid
@@ -382,7 +366,6 @@ view vw_resumen_anual {
 
 view vw_dashboard_general {
   total_motocicletas   BigInt?
-  por_ingresar         BigInt?
   ingresadas           BigInt?
   en_reparacion        BigInt?
   disponibles          BigInt?

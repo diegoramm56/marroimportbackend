@@ -17,6 +17,12 @@ const {
   repairFindManyMock,
   repairCreateMock,
   repairAggregateMock,
+  lockedMotorcycleMock,
+  executeRawMock,
+  motorcycleUpdateMock,
+  costsMock,
+  inventoryCostsMock,
+  finalPhotoCountMock,
 } = vi.hoisted(() => {
   const brandFind = vi.fn()
   const brandCreate = vi.fn()
@@ -25,6 +31,13 @@ const {
   const lineFind = vi.fn()
   const lineCreate = vi.fn()
   const motorcycleCreate = vi.fn()
+  const motorcycleUpdate = vi.fn()
+  const lockedMotorcycle = vi.fn()
+  const executeRaw = vi.fn()
+  const repairCreate = vi.fn()
+  const repairAggregate = vi.fn()
+  const costs = vi.fn()
+  const finalPhotoCount = vi.fn()
 
   return {
     findManyMock: vi.fn(),
@@ -38,13 +51,24 @@ const {
     motorcycleCreateMock: motorcycleCreate,
     motorcycleFindFirstMock: vi.fn(),
     repairFindManyMock: vi.fn(),
-    repairCreateMock: vi.fn(),
-    repairAggregateMock: vi.fn(),
+    repairCreateMock: repairCreate,
+    repairAggregateMock: repairAggregate,
+    lockedMotorcycleMock: lockedMotorcycle,
+    executeRawMock: executeRaw,
+    motorcycleUpdateMock: motorcycleUpdate,
+    costsMock: costs,
+    inventoryCostsMock: vi.fn(),
+    finalPhotoCountMock: finalPhotoCount,
     transactionClient: {
       marcas: { findFirst: brandFind, create: brandCreate },
       modelos: { findFirst: modelFind, create: modelCreate },
       lineas: { findFirst: lineFind, create: lineCreate },
-      motocicletas: { create: motorcycleCreate },
+      motocicletas: { create: motorcycleCreate, update: motorcycleUpdate },
+      reparaciones: { create: repairCreate, aggregate: repairAggregate },
+      fotografias: { count: finalPhotoCount },
+      vw_costos_motocicletas: { findFirstOrThrow: costs },
+      $queryRaw: lockedMotorcycle,
+      $executeRaw: executeRaw,
     },
   }
 })
@@ -60,6 +84,7 @@ vi.mock('../database/prisma.js', () => ({
       create: repairCreateMock,
       aggregate: repairAggregateMock,
     },
+    vw_costos_motocicletas: { findMany: inventoryCostsMock },
     $transaction: transactionMock,
   },
 }))
@@ -79,6 +104,12 @@ beforeEach(() => {
   repairFindManyMock.mockReset()
   repairCreateMock.mockReset()
   repairAggregateMock.mockReset()
+  lockedMotorcycleMock.mockReset()
+  executeRawMock.mockReset()
+  motorcycleUpdateMock.mockReset()
+  costsMock.mockReset()
+  inventoryCostsMock.mockReset().mockResolvedValue([])
+  finalPhotoCountMock.mockReset()
   transactionMock.mockImplementation(
     (callback: (transaction: typeof transactionClient) => unknown) =>
       callback(transactionClient),
@@ -98,6 +129,13 @@ describe('GET /api/inventario/motocicletas', () => {
   })
 
   it('devuelve las motocicletas con sus fotografías', async () => {
+    inventoryCostsMock.mockResolvedValue([
+      {
+        motocicleta_id: '5033cb79-61da-4204-9625-ca251cdac1bf',
+        costo_reparaciones: { toFixed: () => '325.50' },
+        inversion_total: { toFixed: () => '8825.50' },
+      },
+    ])
     findManyMock.mockResolvedValue([
       {
         id: '5033cb79-61da-4204-9625-ca251cdac1bf',
@@ -150,6 +188,8 @@ describe('GET /api/inventario/motocicletas', () => {
       marca: 'Harley-Davidson',
       linea: 'Street 750',
       costoCompra: '8500.00',
+      costoReparaciones: '325.50',
+      inversionTotal: '8825.50',
     })
     expect(response.body.items[0].fotografias).toHaveLength(1)
     expect(findManyMock).toHaveBeenCalledWith(
@@ -179,7 +219,7 @@ describe('GET /api/inventario/motocicletas/en-reparacion', () => {
         anio: 2024,
         color: 'Negro',
         kilometraje: 1200,
-        estado: 'por_ingresar',
+        estado: 'en_reparacion',
         precio_publicado: { toString: () => '10500.00' },
         descripcion_comercial: 'Motocicleta en proceso de reparación',
         fecha_estimada_ingreso: new Date('2026-12-20T00:00:00.000Z'),
@@ -207,7 +247,7 @@ describe('GET /api/inventario/motocicletas/en-reparacion', () => {
     expect(response.body.items[0]).toMatchObject({
       marca: 'Harley-Davidson',
       linea: 'Street 750',
-      estado: 'por_ingresar',
+      estado: 'en_reparacion',
       precioPublicado: '10500.00',
       fotografiaPrincipal: 'https://imagenes.example/moto.jpg',
     })
@@ -273,6 +313,7 @@ describe('POST /api/inventario/motocicletas', () => {
       anio: validMotorcycle.anio,
       fecha_compra: new Date('2026-12-17T00:00:00.000Z'),
       costo_compra: { toString: () => '85000.50' },
+      estado: 'en_reparacion',
       necesita_reparacion: true,
       created_at: new Date('2026-12-17T18:30:00.000Z'),
     })
@@ -291,6 +332,7 @@ describe('POST /api/inventario/motocicletas', () => {
       linea: 'Heritage Classic',
       anio: 2024,
       precioCompra: '85000.50',
+      estado: 'en_reparacion',
       necesitaReparacion: true,
     })
     expect(motorcycleCreateMock).toHaveBeenCalledWith(
@@ -298,6 +340,7 @@ describe('POST /api/inventario/motocicletas', () => {
         data: expect.objectContaining({
           vin: validMotorcycle.vin,
           creado_por: userId,
+          estado: 'en_reparacion',
           necesita_reparacion: true,
         }),
       }),
@@ -371,7 +414,7 @@ describe('reparaciones de una motocicleta', () => {
   })
 
   it('guarda cada reparación en mayúsculas y actualiza el total', async () => {
-    motorcycleFindFirstMock.mockResolvedValue({ id: motorcycleId })
+    lockedMotorcycleMock.mockResolvedValue([{ id: motorcycleId, necesita_reparacion: true }])
     repairCreateMock.mockResolvedValue({
       id: 'bbfbc63f-4c69-49a5-aacb-d6f95935aad4',
       titulo: 'CAMBIO DE ACEITE',
@@ -406,7 +449,7 @@ describe('reparaciones de una motocicleta', () => {
   })
 
   it('no permite agregar reparaciones a una moto fuera del módulo', async () => {
-    motorcycleFindFirstMock.mockResolvedValue(null)
+    lockedMotorcycleMock.mockResolvedValue([{ id: motorcycleId, necesita_reparacion: false }])
 
     const token = createSessionToken(userId, 'administrador').token
     const response = await request(app)
@@ -416,5 +459,70 @@ describe('reparaciones de una motocicleta', () => {
 
     expect(response.status).toBe(404)
     expect(repairCreateMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/inventario/motocicletas/:id/finalizar-reparacion', () => {
+  const motorcycleId = '5033cb79-61da-4204-9625-ca251cdac1bf'
+  const photoId = 'bbfbc63f-4c69-49a5-aacb-d6f95935aad4'
+  const userId = '3b9930a8-31fa-4813-9845-2db6044719ea'
+  const path = `/api/inventario/motocicletas/${motorcycleId}/finalizar-reparacion`
+  const requestFinish = () => request(app).post(path).set(
+    'Authorization', `Bearer ${createSessionToken(userId, 'administrador').token}`,
+  )
+
+  beforeEach(() => {
+    costsMock.mockResolvedValue({
+      costo_compra: { toFixed: () => '8500.00' },
+      costo_reparaciones: { toFixed: () => '325.50' },
+      inversion_total: { toFixed: () => '8825.50' },
+    })
+    lockedMotorcycleMock.mockResolvedValue([
+      { id: motorcycleId, necesita_reparacion: true, estado: 'en_reparacion' },
+    ])
+  })
+
+  it('finaliza sin exigir fotos y conserva el costo de compra y de reparación', async () => {
+    const response = await requestFinish()
+
+    expect(response.status).toBe(200)
+    expect(response.body.item).toEqual({
+      id: motorcycleId,
+      costoCompra: '8500.00',
+      costoReparaciones: '325.50',
+      inversionTotal: '8825.50',
+    })
+    expect(executeRawMock).toHaveBeenCalledTimes(2)
+    expect(executeRawMock.mock.calls[0]?.[0].join('')).toContain("SET estado = 'finalizada'")
+    expect(executeRawMock.mock.calls[1]?.[0].join('')).toContain("'disponible'")
+    expect(motorcycleUpdateMock).toHaveBeenCalledWith({
+      where: { id: motorcycleId },
+      data: { necesita_reparacion: false },
+      select: { id: true },
+    })
+  })
+
+  it('no saca la moto del taller si falta registrar una foto final seleccionada', async () => {
+    finalPhotoCountMock.mockResolvedValue(0)
+    const response = await requestFinish().send({ fotoIds: [photoId] })
+
+    expect(response.status).toBe(409)
+    expect(finalPhotoCountMock).toHaveBeenCalledWith({
+      where: { id: { in: [photoId] }, motocicleta_id: motorcycleId, tipo: 'resultado_final' },
+    })
+    expect(executeRawMock).not.toHaveBeenCalled()
+    expect(motorcycleUpdateMock).not.toHaveBeenCalled()
+  })
+
+  it('puede reintentarse después de que la moto ya pasó a inventario', async () => {
+    lockedMotorcycleMock.mockResolvedValue([
+      { id: motorcycleId, necesita_reparacion: false, estado: 'disponible' },
+    ])
+    const response = await requestFinish()
+
+    expect(response.status).toBe(200)
+    expect(response.body.item.inversionTotal).toBe('8825.50')
+    expect(executeRawMock).not.toHaveBeenCalled()
+    expect(motorcycleUpdateMock).not.toHaveBeenCalled()
   })
 })

@@ -14,20 +14,25 @@ function client() {
     credentials: { accessKeyId: R2_ACCESS_KEY_ID, secretAccessKey: R2_SECRET_ACCESS_KEY },
     requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' })
 }
-export async function photoUrl(value: string) {
+export async function photoUrl(value: string, expiresIn = 14400) {
   if (!value.startsWith('r2:')) return value
-  return getSignedUrl(client(), new GetObjectCommand({ Bucket, Key: value.slice(3) }), { expiresIn: 14400 })
+  return getSignedUrl(client(), new GetObjectCommand({ Bucket, Key: value.slice(3) }), { expiresIn })
 }
 export const photosRouter = Router()
-const input = z.object({ id: z.string().uuid(), confirmar: z.boolean().optional() })
+const input = z.object({
+  id: z.string().uuid(),
+  confirmar: z.boolean().optional(),
+  tipo: z.enum(['compra', 'resultado_final', 'venta']).default('compra'),
+})
 photosRouter.post(['/motocicletas/:moto/fotos','/motocicletas/:moto/reparaciones/:repair/fotos'], async (req,res,next) => {
   const { moto, repair } = req.params as { moto: string; repair?: string }
   const data = input.safeParse(req.body)
-  if (!data.success || !z.string().uuid().safeParse(moto).success || (repair && !z.string().uuid().safeParse(repair).success)) {
+  if (!data.success || !z.string().uuid().safeParse(moto).success ||
+      (repair && (!z.string().uuid().safeParse(repair).success || data.data.tipo !== 'compra'))) {
     res.status(400).json({ message: 'Identificador de foto inválido' }); return
   }
-  const id = data.data.id
-  const Key = repair ? `motos/${moto}/reparaciones/${repair}/${id}` : `motos/${moto}/compra/${id}`
+  const { id, tipo } = data.data
+  const Key = repair ? `motos/${moto}/reparaciones/${repair}/${id}` : `motos/${moto}/${tipo}/${id}`
   const staging = 'pendientes/' + Key
   try {
     const parent = repair ? await prisma.reparaciones.findFirst({ where: { id: repair, motocicleta_id: moto }, select: { id:true } })
@@ -57,9 +62,9 @@ photosRouter.post(['/motocicletas/:moto/fotos','/motocicletas/:moto/reparaciones
       } else {
         await tx.$queryRaw`SELECT id FROM motocicletas WHERE id = ${moto}::uuid FOR UPDATE`
         if (await tx.fotografias.findUnique({where:{object_key:Key}})) return
-        const orden = await tx.fotografias.count({where:{motocicleta_id:moto,tipo:'compra'}})
+        const orden = await tx.fotografias.count({where:{motocicleta_id:moto,tipo}})
         if (orden>=10) throw new Error('photo_limit')
-        await tx.fotografias.create({data:{id,motocicleta_id:moto,object_key:Key,url:'r2:'+Key,tipo:'compra',orden,usuario_id:res.locals.session.sub}})
+        await tx.fotografias.create({data:{id,motocicleta_id:moto,object_key:Key,url:'r2:'+Key,tipo,orden,usuario_id:res.locals.session.sub}})
       }
     })
     await client().send(new DeleteObjectCommand({Bucket,Key:staging}))

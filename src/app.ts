@@ -4,6 +4,7 @@ import helmet from 'helmet'
 import { env } from './config/env.js'
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js'
 import { authRouter } from './routes/auth.js'
+import { catalogRouter } from './routes/catalog.js'
 import { healthRouter } from './routes/health.js'
 import { inventoryRouter } from './routes/inventory.js'
 
@@ -31,6 +32,7 @@ app.get('/api', (_request, response) => {
   })
 })
 app.use('/api/auth', authRouter)
+app.use('/api/catalogo', catalogRouter)
 app.use('/api/health', healthRouter)
 app.use('/api/inventario', inventoryRouter)
 

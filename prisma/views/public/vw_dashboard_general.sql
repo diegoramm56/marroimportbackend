@@ -2,10 +2,6 @@ SELECT
   count(*) AS total_motocicletas,
   count(*) FILTER (
     WHERE
-      ((m.estado) :: text = 'por_ingresar' :: text)
-  ) AS por_ingresar,
-  count(*) FILTER (
-    WHERE
       ((m.estado) :: text = 'ingresada' :: text)
   ) AS ingresadas,
   count(*) FILTER (
