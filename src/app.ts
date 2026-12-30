@@ -7,6 +7,7 @@ import { authRouter } from './routes/auth.js'
 import { catalogRouter } from './routes/catalog.js'
 import { healthRouter } from './routes/health.js'
 import { inventoryRouter } from './routes/inventory.js'
+import { reportsRouter } from './routes/reports.js'
 
 export const app = express()
 
@@ -35,6 +36,7 @@ app.use('/api/auth', authRouter)
 app.use('/api/catalogo', catalogRouter)
 app.use('/api/health', healthRouter)
 app.use('/api/inventario', inventoryRouter)
+app.use('/api/reportes', reportsRouter)
 
 app.use(notFoundHandler)
 app.use(errorHandler)
