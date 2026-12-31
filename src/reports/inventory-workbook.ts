@@ -1,5 +1,5 @@
 import { Prisma } from '../generated/prisma/client.js'
-import type { InventoryReport } from './inventory-report.js'
+import { inventoryReportTotals, type InventoryReport } from './inventory-report.js'
 import { workbookXlsx, type Cell, type Sheet } from './xlsx.js'
 
 const zero = new Prisma.Decimal(0)
@@ -32,25 +32,12 @@ export function inventoryReportSheets(report: InventoryReport) {
   const expenseEnd = Math.max(6, expenses.length + 5)
   const motorcycleEnd = Math.max(6, motorcycles.length + 5)
 
-  const totals = {
-    purchases: zero, countPurchases: 0, expenses: zero, sales: zero, costSold: zero, profit: zero, countSales: 0,
-  }
+  const totals = inventoryReportTotals(report)
   const byMotorcycle: Cell[][] = motorcycles.map((item, index) => {
     const { motorcycle, purchase, sale } = item
     const row = index + 6
     const costSold = sale?.purchaseCost.plus(sale.repairCost) ?? null
     const profit = sale && costSold ? sale.price.minus(costSold) : null
-    if (purchase) {
-      totals.countPurchases += 1
-      totals.purchases = totals.purchases.plus(purchase.cost)
-    }
-    totals.expenses = totals.expenses.plus(item.expenses)
-    if (sale && costSold && profit) {
-      totals.countSales += 1
-      totals.sales = totals.sales.plus(sale.price)
-      totals.costSold = totals.costSold.plus(costSold)
-      totals.profit = totals.profit.plus(profit)
-    }
     return [
       null, motorcycle.vin, motorcycle.lineas.modelos.marcas.nombre, motorcycle.lineas.nombre, motorcycle.anio,
       stateLabel(motorcycle.estado), purchase?.date ?? null, money(purchase?.cost ?? null),

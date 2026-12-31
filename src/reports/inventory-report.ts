@@ -15,6 +15,19 @@ export function currentReportPeriod(now = new Date()) {
   return { start, end, month, monthLabel: monthName.format(start) }
 }
 
+export function closedReportMonth(month: string) {
+  const start = new Date(`${month}-01T00:00:00.000Z`)
+  const end = new Date(start)
+  end.setUTCMonth(end.getUTCMonth() + 1, 0)
+  return { start, end, month, monthLabel: monthName.format(start) }
+}
+
+export function lastClosedReportPeriod(now = new Date()) {
+  const previousMonth = currentReportPeriod(now).start
+  previousMonth.setUTCDate(0)
+  return closedReportMonth(previousMonth.toISOString().slice(0, 7))
+}
+
 const motorcycleSelect = {
   vin: true,
   anio: true,
@@ -118,3 +131,25 @@ export async function loadInventoryReport(period: ReportPeriod) {
 }
 
 export type InventoryReport = Awaited<ReturnType<typeof loadInventoryReport>>
+
+export function inventoryReportTotals(report: InventoryReport) {
+  const zero = new Prisma.Decimal(0)
+  const totals = {
+    purchases: zero, countPurchases: 0, expenses: zero, sales: zero, costSold: zero, profit: zero, countSales: 0,
+  }
+  for (const { purchase, sale, expenses } of report.motorcycles) {
+    if (purchase) {
+      totals.countPurchases += 1
+      totals.purchases = totals.purchases.plus(purchase.cost)
+    }
+    totals.expenses = totals.expenses.plus(expenses)
+    if (sale) {
+      const cost = sale.purchaseCost.plus(sale.repairCost)
+      totals.countSales += 1
+      totals.sales = totals.sales.plus(sale.price)
+      totals.costSold = totals.costSold.plus(cost)
+      totals.profit = totals.profit.plus(sale.price.minus(cost))
+    }
+  }
+  return totals
+}
